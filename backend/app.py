@@ -5,12 +5,13 @@ from typing import Literal
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from openai import OpenAI
+from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
 
 load_dotenv()
 
-app = FastAPI(title="Talk2Diagram API", version="0.1.0")
+app = FastAPI(title="Talk2Diagram API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
@@ -34,14 +35,12 @@ class Edge(BaseModel):
     label: str = ""
 
 class Diagram(BaseModel):
-    nodes: list[Node] = []
-    edges: list[Edge] = []
+    nodes: list[Node] = Field(default_factory=list)
+    edges: list[Edge] = Field(default_factory=list)
 
 SYSTEM_PROMPT = """
-You convert spoken technical explanations into a concise software/system diagram.
-Return ONLY valid JSON with this shape:
-{"nodes":[{"id":"stable-kebab-case-id","label":"Readable label","kind":"service|database|queue|cache|user|external|other"}],
- "edges":[{"id":"stable-edge-id","source":"existing-node-id","target":"existing-node-id","label":"short relationship"}]}
+You convert spoken technical explanations into a concise software architecture or
+system diagram.
 
 Rules:
 - Return the COMPLETE current diagram, not just the latest additions.
@@ -49,9 +48,9 @@ Rules:
 - Incorporate explicit corrections (for example, "actually we use MongoDB" replaces the earlier database).
 - Do not invent components or connections not supported by the transcript.
 - Keep labels short. Avoid duplicate nodes.
-- Every edge source and target must refer to a node in nodes.
+- Every edge source and target must refer to a node in the returned nodes list.
 - Prefer a clear, small diagram over excessive detail.
-- If the transcript contains no technical architecture, return empty arrays.
+- If the transcript contains no technical architecture, return empty nodes and edges.
 """
 
 @app.get("/health")
@@ -60,24 +59,26 @@ def health():
 
 @app.post("/api/diagram", response_model=Diagram)
 def update_diagram(request: DiagramRequest):
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
-        raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not configured")
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured")
 
-    client = OpenAI(api_key=api_key)
     try:
-        response = client.chat.completions.create(
-            model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
-            temperature=0.1,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": request.transcript},
-            ],
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+            contents=request.transcript,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                temperature=0.1,
+                response_mime_type="application/json",
+                response_schema=Diagram,
+            ),
         )
-        payload = json.loads(response.choices[0].message.content or "{}")
-        diagram = Diagram.model_validate(payload)
+        if not response.text:
+            raise ValueError("Gemini returned an empty response")
 
+        diagram = Diagram.model_validate(json.loads(response.text))
         node_ids = {node.id for node in diagram.nodes}
         diagram.edges = [
             edge for edge in diagram.edges
