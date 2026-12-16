@@ -5,7 +5,8 @@ import {
 } from '@xyflow/react'
 import { Mic, MicOff, Download, Network, LoaderCircle, Trash2 } from 'lucide-react'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+// In production the API is served from the same origin under /api (Vercel Services).
+const API_URL = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
 
 type SpeechRecognitionResult = { [index: number]: { transcript: string }; isFinal: boolean }
 type SpeechRecognitionEvent = { resultIndex: number; results: ArrayLike<SpeechRecognitionResult> }
